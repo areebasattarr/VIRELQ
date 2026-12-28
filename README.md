@@ -316,7 +316,38 @@ Database record counts were also checked before and after the test:
 
 All record counts remained unchanged after test cleanup.
 
-This verifies database-level duplicate prevention using a live PostgreSQL connection. It does not represent a complete end-to-end RabbitMQ-to-worker batch replay test.
+This verifies database-level duplicate prevention using a live PostgreSQL connection.
+
+### Live End-to-End RabbitMQ Batch Replay Verification
+
+A controlled end-to-end replay test was performed using an isolated test site and a five-record energy CSV batch.
+
+**Test Site:** `VIRELQ_REPLAY_E2E_TEST`
+
+**Test Batch ID:** `55e7244b-c926-4309-b4d5-7097c5df49f8`
+
+The same batch was published to RabbitMQ twice and processed by two different worker replicas.
+
+**Processing results:**
+
+| Processing | Worker | Records Read | Records Inserted |
+|---|---|---:|---:|
+| First processing | Worker 3 | 5 | 5 |
+| Replay processing | Worker 1 | 5 | 0 |
+
+**Final PostgreSQL verification:**
+
+| Verification | Result |
+|---|---:|
+| Unique test-site records | 5 |
+| Records for the test batch | 5 |
+| Final batch status | `done` |
+| Final batch record count | 5 |
+| Duplicate records created | 0 |
+
+The test confirms that the same batch can be processed again through RabbitMQ and the worker pipeline without inserting duplicate energy readings.
+
+The isolated test records were retained for verification. Existing project records and historical Dead Letter Queue messages were not modified.
 
 ### Live RabbitMQ Retry and Dead Letter Queue Verification
 
@@ -358,7 +389,6 @@ This test verifies the live retry and Dead Letter Queue flow using RabbitMQ and 
 
 ### Remaining Integration Verification
 
-- End-to-end batch replay through the RabbitMQ worker pipeline.
 - Final end-to-end demonstration and submission checks.
 
 Replay and publishing helper scripts can enqueue batches again. Use them only with controlled test data and after checking their effects.
@@ -390,8 +420,12 @@ VIRELQ has implemented its main distributed energy monitoring and data processin
 - Four Prometheus targets reporting UP.
 - Successful frontend production build.
 - Live PostgreSQL duplicate-prevention test passed.
-- Test record cleanup completed successfully.
-- Database record counts remained unchanged after replay testing.
+- Live end-to-end RabbitMQ-to-worker batch replay test passed.
+- First batch processing inserted five records.
+- Replay processing inserted zero duplicate records.
+- Final PostgreSQL verification confirmed five unique test records.
+- Worker process crash recovery verified with Docker restart count increasing from 0 to 1.
+- Database record counts remained unchanged after the isolated PostgreSQL duplicate-prevention test cleanup.
 - Live RabbitMQ retry and Dead Letter Queue test passed.
 - Three processing attempts verified across three workers.
 - Test message successfully moved to the Dead Letter Queue.
@@ -400,8 +434,6 @@ VIRELQ has implemented its main distributed energy monitoring and data processin
 
 ### Remaining Work
 
-- End-to-end batch replay through the worker pipeline.
-- Worker process crash-recovery verification.
 - Final end-to-end demonstration.
 - Final submission documentation and viva preparation.
 
