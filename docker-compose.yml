@@ -108,6 +108,8 @@ services:
     container_name: virelq-api
     restart: unless-stopped
     command: python -m uvicorn backend.main:app --host 0.0.0.0 --port 8010
+    ports:
+      - "8010:8010"
     environment:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/%2F
@@ -151,6 +153,7 @@ services:
       - "9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - virelq_prometheus_data:/prometheus
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"

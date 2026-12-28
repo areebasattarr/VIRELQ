@@ -2,6 +2,7 @@
 import csv
 import json
 import time
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -56,6 +57,43 @@ def parse_timestamp(value):
     return parsed
 
 
+
+
+def require_text(value, field_name):
+    if value is None or not str(value).strip():
+        raise ValueError(f"Missing or empty field: {field_name}")
+
+    return str(value).strip()
+
+
+def require_number(value, field_name, minimum=None, maximum=None):
+    if value is None or str(value).strip() == "":
+        raise ValueError(f"Missing numeric field: {field_name}")
+
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid numeric field: {field_name}")
+
+    if not math.isfinite(number):
+        raise ValueError(f"Non-finite value in {field_name}")
+
+    if minimum is not None and number < minimum:
+        raise ValueError(f"{field_name} cannot be below {minimum}")
+
+    if maximum is not None and number > maximum:
+        raise ValueError(f"{field_name} cannot exceed {maximum}")
+
+    return number
+
+
+def require_timestamp(value):
+    if value is None or not str(value).strip():
+        raise ValueError("Missing timestamp")
+
+    return parse_timestamp(value)
+
+
 def read_raw_file(metadata):
     raw_path = RAW_DIR / metadata["file_name"]
 
@@ -65,50 +103,96 @@ def read_raw_file(metadata):
     return raw_path.read_bytes()
 
 
+
 def transform_csv(raw_bytes, data_type, batch_id, site_id):
     text = raw_bytes.decode("utf-8-sig")
 
-# Ignore empty lines before reading CSV headers
     lines = [
-    line for line in text.splitlines()
-    if line.strip()
+        line for line in text.splitlines()
+        if line.strip()
     ]
 
     reader = csv.DictReader(lines)
 
+    if not reader.fieldnames:
+        raise ValueError("CSV file has no headers")
+
     rows = []
 
-    for item in reader:
+    for row_number, item in enumerate(reader, start=2):
+
         if data_type == "energy":
             rows.append({
                 "batch_id": batch_id,
                 "site_id": site_id,
-                "timestamp": parse_timestamp(item["timestamp"]),
-                "meter_id": item["meter_id"],
-                "consumption_kw": float(item["consumption_kw"]),
-                "grid_import_kw": float(item["grid_import_kw"]),
-                "grid_export_kw": float(item["grid_export_kw"]),
-                "status": item["status"],
+                "timestamp": require_timestamp(item.get("timestamp")),
+                "meter_id": require_text(item.get("meter_id"), "meter_id"),
+                "consumption_kw": require_number(
+                    item.get("consumption_kw"), "consumption_kw", minimum=0
+                ),
+                "grid_import_kw": require_number(
+                    item.get("grid_import_kw"), "grid_import_kw", minimum=0
+                ),
+                "grid_export_kw": require_number(
+                    item.get("grid_export_kw"), "grid_export_kw", minimum=0
+                ),
+                "status": require_text(item.get("status"), "status"),
             })
 
         elif data_type == "solar":
             rows.append({
                 "batch_id": batch_id,
                 "site_id": site_id,
-                "timestamp": parse_timestamp(item["timestamp"]),
-                "inverter_id": item["inverter_id"],
-                "power_kw": float(item["power_kw"]),
-                "energy_kwh": float(item["energy_kwh"]),
-                "irradiance_w_m2": float(item["irradiance_w_m2"]),
-                "inverter_status": item["inverter_status"],
+                "timestamp": require_timestamp(item.get("timestamp")),
+                "inverter_id": require_text(
+                    item.get("inverter_id"), "inverter_id"
+                ),
+                "power_kw": require_number(
+                    item.get("power_kw"), "power_kw", minimum=0
+                ),
+                "energy_kwh": require_number(
+                    item.get("energy_kwh"), "energy_kwh", minimum=0
+                ),
+                "irradiance_w_m2": require_number(
+                    item.get("irradiance_w_m2"),
+                    "irradiance_w_m2",
+                    minimum=0,
+                ),
+                "inverter_status": require_text(
+                    item.get("inverter_status"), "inverter_status"
+                ),
             })
+
+        else:
+            raise ValueError(f"Unsupported CSV data type: {data_type}")
+
+    if not rows:
+        raise ValueError("CSV contains no data rows")
 
     return rows
 
-
+   
 def transform_open_meteo(raw_bytes, batch_id, site_id):
     payload = json.loads(raw_bytes.decode("utf-8"))
     hourly = payload["hourly"]
+
+    required_fields = [
+        "time",
+        "temperature_2m",
+        "relative_humidity_2m",
+        "cloud_cover",
+        "shortwave_radiation",
+        "wind_speed_10m",
+    ]
+
+    for field in required_fields:
+        if field not in hourly:
+            raise ValueError(f"Missing Open-Meteo field: {field}")
+
+    lengths = {len(hourly[field]) for field in required_fields}
+
+    if len(lengths) != 1:
+        raise ValueError("Open-Meteo arrays have inconsistent lengths")
 
     rows = []
 
@@ -116,32 +200,69 @@ def transform_open_meteo(raw_bytes, batch_id, site_id):
         rows.append({
             "batch_id": batch_id,
             "site_id": site_id,
-            "timestamp": parse_timestamp(timestamp),
-            "temperature_c": hourly["temperature_2m"][index],
-            "humidity_pct": hourly["relative_humidity_2m"][index],
-            "cloud_cover_pct": hourly["cloud_cover"][index],
-            "irradiance_w_m2": hourly["shortwave_radiation"][index],
-            "wind_speed_kmh": hourly["wind_speed_10m"][index],
+            "timestamp": require_timestamp(timestamp),
+            "temperature_c": require_number(
+                hourly["temperature_2m"][index], "temperature_c"
+            ),
+            "humidity_pct": require_number(
+                hourly["relative_humidity_2m"][index],
+                "humidity_pct", minimum=0, maximum=100
+            ),
+            "cloud_cover_pct": require_number(
+                hourly["cloud_cover"][index],
+                "cloud_cover_pct", minimum=0, maximum=100
+            ),
+            "irradiance_w_m2": require_number(
+                hourly["shortwave_radiation"][index],
+                "irradiance_w_m2", minimum=0
+            ),
+            "wind_speed_kmh": require_number(
+                hourly["wind_speed_10m"][index],
+                "wind_speed_kmh", minimum=0
+            ),
         })
+
+    if not rows:
+        raise ValueError("Open-Meteo contains no records")
 
     return rows
 
-
 def transform_pvgis(raw_bytes, batch_id, site_id):
     payload = json.loads(raw_bytes.decode("utf-8"))
-    hourly = payload["outputs"]["hourly"]
+
+    hourly = payload.get("outputs", {}).get("hourly")
+
+    if not isinstance(hourly, list) or not hourly:
+        raise ValueError("PVGIS hourly data is missing or empty")
 
     rows = []
 
-    for item in hourly:
+    required_fields = ["time", "P", "G(i)", "T2m", "WS10m"]
+
+    for index, item in enumerate(hourly, start=1):
+
+        for field in required_fields:
+            if field not in item:
+                raise ValueError(
+                    f"Missing PVGIS field {field} at row {index}"
+                )
+
         rows.append({
             "batch_id": batch_id,
             "site_id": site_id,
-            "timestamp": parse_timestamp(item["time"]),
-            "power_kw": float(item["P"]) / 1000,
-            "irradiance_w_m2": float(item["G(i)"]),
-            "temperature_c": float(item["T2m"]),
-            "wind_speed_ms": float(item["WS10m"]),
+            "timestamp": require_timestamp(item["time"]),
+            "power_kw": require_number(
+                item["P"], "PVGIS power", minimum=0
+            ) / 1000,
+            "irradiance_w_m2": require_number(
+                item["G(i)"], "PVGIS irradiance", minimum=0
+            ),
+            "temperature_c": require_number(
+                item["T2m"], "PVGIS temperature"
+            ),
+            "wind_speed_ms": require_number(
+                item["WS10m"], "PVGIS wind speed", minimum=0
+            ),
         })
 
     return rows

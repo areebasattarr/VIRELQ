@@ -1,0 +1,18 @@
+groups:
+  - name: virelq-alerts
+    rules:
+      - alert: WorkerDown
+        expr: up{job="virelq-workers"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "VIRELQ worker is down"
+
+      - alert: BatchFailures
+        expr: increase(batches_failed_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "VIRELQ batch failures detected"
